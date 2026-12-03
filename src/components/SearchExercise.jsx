@@ -29,14 +29,14 @@ export default function SearchExercise({ handleSimulationStart }) {
   const [incidentIndex, setIncidentIndex] = useState(-1); // current incident index (LLM-driven)
   const [draft, setDraft] = useState({});
 
-  // ── Full scenario (with expected_actions) for LLM calls ──────────────────
+  // ── Scenario as listed (expected_actions are blanked by the backend) ─────
   const [scenario, setScenario] = useState(null);
 
   // ── LLM simulation state ──────────────────────────────────────────────────
   const [visited, setVisited] = useState([]);             // visited incident indices
   const [historyLines, setHistoryLines] = useState([]);   // "Step N: action" for history_summary
   const [gradeHistory, setGradeHistory] = useState([]);   // full grade history for debrief
-  const [liveGrades, setLiveGrades] = useState({});       // incident index → grade shown on screen, saved on submit
+  const [liveGrades, setLiveGrades] = useState({});       // incident index → grade shown on screen (the backend keeps its own copy)
 
   // ── UI state ─────────────────────────────────────────────────────────────
   const [gradeResult, setGradeResult] = useState(null);  // current step grade
@@ -193,11 +193,8 @@ export default function SearchExercise({ handleSimulationStart }) {
   async function handleExit() {
     try {
       showLoadingPopup();
-      // Send the grades already shown during the run so the backend does not grade them again.
-      await apiFetch.post("/v1/assignment/trainee/solve", {
-        ...exercise,
-        live_grades: Object.values(liveGrades),
-      });
+      // The backend reuses the grades it stored for each phase during the run.
+      await apiFetch.post("/v1/assignment/trainee/solve", exercise);
       localStorage.removeItem("exerciseState");
       localStorage.removeItem("exerciseGrades");
       localStorage.removeItem("exerciseDraft");
@@ -276,7 +273,10 @@ export default function SearchExercise({ handleSimulationStart }) {
     setNextStepPrediction(null);
 
     try {
-      const currentIncident = scenario?.context?.[incidentIndex];
+      const currentIncident = exercise?.context_solution?.[incidentIndex];
+      // grading, next step and debrief run on the backend, keyed by this run
+      const assignmentId = exercise?.id ?? exercise?._id;
+      // the attack-path analysis reads only titles, descriptions and injects
       const llmScenario = scenario ? toLLMScenario(scenario) : null;
 
       // Build updated history before parallel LLM calls
@@ -285,11 +285,10 @@ export default function SearchExercise({ handleSimulationStart }) {
 
       // ── Grade + Next Step in parallel ───────────────────────────────────
       const [grade, nextStepResp] = await Promise.all([
-        currentIncident && llmScenario
+        currentIncident && assignmentId
           ? gradeStepStream({
-              scenarioTitle: scenario.scenario_name,
-              incidentTitle: currentIncident.title,
-              expectedActions: currentIncident.expected_actions || [],
+              assignmentId,
+              incidentIndex,
               userAction,
               onFeedback: (feedback) => setGradeResult({ feedback, streaming: true }),
             }).then((result) => {
@@ -298,9 +297,9 @@ export default function SearchExercise({ handleSimulationStart }) {
             }).catch((e) => { console.warn("grade_step failed, continuing without grade", e); return null; })
           : Promise.resolve(null),
 
-        llmScenario
+        assignmentId
           ? nextStep({
-              scenario: llmScenario,
+              assignmentId,
               currentIncidentIndex: incidentIndex,
               visited: visited.includes(incidentIndex) ? visited : [...visited, incidentIndex],
               userAction,
@@ -363,8 +362,8 @@ export default function SearchExercise({ handleSimulationStart }) {
         setIsComplete(true);
 
         const debriefPromise =
-          llmScenario && newGradeHistory.length > 0
-            ? debrief({ scenario: llmScenario, history: newGradeHistory })
+          assignmentId && newGradeHistory.length > 0
+            ? debrief({ assignmentId })
                 .then(setDebriefData)
                 .catch((e) => console.warn("debrief failed", e))
                 .finally(() => setIsDebriefLoading(false))
