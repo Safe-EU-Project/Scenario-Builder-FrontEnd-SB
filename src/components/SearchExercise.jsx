@@ -352,7 +352,8 @@ export default function SearchExercise({ handleSimulationStart }) {
       // ── Check if scenario complete ──────────────────────────────────────
       const scenarioComplete =
         nextStepResp?.is_scenario_complete ||
-        visited.length + 1 >= (scenario?.context?.length ?? 0);
+        // `visited` already holds the phase just answered; finish once every phase was played
+        new Set([...visited, incidentIndex]).size >= (scenario?.context?.length ?? 0);
 
       if (scenarioComplete) {
         // Generate the debrief and the T7.4 exploit-path dashboard in parallel.
