@@ -7,6 +7,7 @@ import {
     Tooltip,
     ResponsiveContainer,
     Cell,
+    LabelList,
 } from 'recharts';
 
 export default function BarChartGrades({
@@ -18,15 +19,27 @@ export default function BarChartGrades({
     // grade_per_incident entries can be:
     //   { "Incident Title": 75 }               (legacy plain number)
     //   { "Incident Title": { score: 75, ... } } (new LLM dict format)
+    //   { "Incident Title": { score: null, level: "not_played" } } (phase never presented)
     const transformData = (gradePerIncident) => {
         return gradePerIncident.map(incidentObj => {
             const name = Object.keys(incidentObj)[0];
             const raw = incidentObj[name];
-            const value = (raw !== null && typeof raw === 'object')
-                ? (raw.score ?? 0)
-                : (raw ?? 0);
-            return { name, value };
+            const isDict = raw !== null && typeof raw === 'object';
+            const played = !(isDict && raw.score == null && raw.level === 'not_played');
+            const value = isDict ? (raw.score ?? 0) : (raw ?? 0);
+            return { name, value, played };
         });
+    };
+
+    // score above each bar, so a 0 still shows; phases never presented say so
+    const renderBarLabel = ({ x, y, width, index }) => {
+        const entry = data[index];
+        if (!entry) return null;
+        return (
+            <text x={x + width / 2} y={y - 6} textAnchor="middle" fill="#9ca3af" fontSize={11}>
+                {entry.played ? entry.value : 'not played'}
+            </text>
+        );
     };
 
     if (!gradePerIncident || !gradePerIncident.length) {
@@ -90,6 +103,7 @@ export default function BarChartGrades({
                                     fill={COLORS[index % COLORS.length]}
                                 />
                             ))}
+                            <LabelList dataKey="value" content={renderBarLabel} />
                         </Bar>
                     </BarChart>
                 </ResponsiveContainer>

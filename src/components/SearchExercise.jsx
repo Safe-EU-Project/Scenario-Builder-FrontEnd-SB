@@ -36,6 +36,7 @@ export default function SearchExercise({ handleSimulationStart }) {
   const [visited, setVisited] = useState([]);             // visited incident indices
   const [historyLines, setHistoryLines] = useState([]);   // "Step N: action" for history_summary
   const [gradeHistory, setGradeHistory] = useState([]);   // full grade history for debrief
+  const [liveGrades, setLiveGrades] = useState({});       // incident index → grade shown on screen, saved on submit
 
   // ── UI state ─────────────────────────────────────────────────────────────
   const [gradeResult, setGradeResult] = useState(null);  // current step grade
@@ -58,6 +59,7 @@ export default function SearchExercise({ handleSimulationStart }) {
       const savedDraft = localStorage.getItem("exerciseDraft");
       const savedVisited = localStorage.getItem("exerciseVisited");
       const savedScenario = localStorage.getItem("exerciseScenario");
+      const savedGrades = localStorage.getItem("exerciseGrades");
 
       if (!savedExercise) return;
 
@@ -88,6 +90,7 @@ export default function SearchExercise({ handleSimulationStart }) {
         setDraft(parsedDraft);
         if (parsedVisited.length > 0) setVisited(parsedVisited);
         if (parsedScenario) setScenario(parsedScenario);
+        if (savedGrades) setLiveGrades(JSON.parse(savedGrades));
       }
     } catch (error) {
       console.error("Load failed:", error);
@@ -138,6 +141,7 @@ export default function SearchExercise({ handleSimulationStart }) {
       localStorage.setItem("exerciseState", JSON.stringify(newExercise));
       localStorage.setItem("exerciseVisited", JSON.stringify(initialVisited));
       localStorage.setItem("exerciseScenario", JSON.stringify(scenarioExercise));
+      localStorage.removeItem("exerciseGrades");
 
       setExercise(newExercise);
       setScenario(scenarioExercise);
@@ -145,6 +149,7 @@ export default function SearchExercise({ handleSimulationStart }) {
       setVisited(initialVisited);
       setHistoryLines([]);
       setGradeHistory([]);
+      setLiveGrades({});
       setShowGrade(false);
       setGradeResult(null);
       setNextStepPrediction(null);
@@ -188,8 +193,13 @@ export default function SearchExercise({ handleSimulationStart }) {
   async function handleExit() {
     try {
       showLoadingPopup();
-      await apiFetch.post("/v1/assignment/trainee/solve", exercise);
+      // Send the grades already shown during the run so the backend does not grade them again.
+      await apiFetch.post("/v1/assignment/trainee/solve", {
+        ...exercise,
+        live_grades: Object.values(liveGrades),
+      });
       localStorage.removeItem("exerciseState");
+      localStorage.removeItem("exerciseGrades");
       localStorage.removeItem("exerciseDraft");
       localStorage.removeItem("simulationMode");
       localStorage.removeItem("exerciseVisited");
@@ -202,6 +212,7 @@ export default function SearchExercise({ handleSimulationStart }) {
       setVisited([]);
       setHistoryLines([]);
       setGradeHistory([]);
+      setLiveGrades({});
       setShowGrade(false);
       setDebriefData(null);
       setExploitPathData(null);
@@ -308,6 +319,24 @@ export default function SearchExercise({ handleSimulationStart }) {
       };
       const newGradeHistory = [...gradeHistory, newGradeEntry];
       setGradeHistory(newGradeHistory);
+
+      if (grade && typeof grade.score === "number") {
+        const newLiveGrades = {
+          ...liveGrades,
+          [incidentIndex]: {
+            incident_index: incidentIndex,
+            user_action: userAction,
+            score: grade.score,
+            level: grade.level ?? "partial",
+            feedback: grade.feedback ?? "",
+            matched_actions: grade.matched_actions ?? [],
+            missed_actions: grade.missed_actions ?? [],
+            used_fallback: Boolean(grade.used_fallback),
+          },
+        };
+        setLiveGrades(newLiveGrades);
+        localStorage.setItem("exerciseGrades", JSON.stringify(newLiveGrades));
+      }
 
       setGradeResult(grade);
       setNextStepPrediction(
